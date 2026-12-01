@@ -48,8 +48,7 @@ type DiskHotPlugger interface {
 	// GetStatistics returns capacity-related volume statistics for the given volume path.
 	GetStatistics(volumePath string) (VolumeStatistics, error)
 
-	// IsBlockDevice returns true if the path is a block device node (a raw
-	// block volume published to a pod) rather than a mounted directory.
+	// IsBlockDevice returns true if the path is a block device node
 	IsBlockDevice(path string) (bool, error)
 
 	// GetBlockSizeBytes returns the size of the block device at path.
@@ -286,8 +285,7 @@ func (p *RealDiskHotPlugger) IsBlockDevice(path string) (bool, error) {
 	return m&os.ModeDevice != 0 && m&os.ModeCharDevice == 0, nil
 }
 
-// GetBlockSizeBytes returns the size of the block device at path, by seeking
-// to its end (no external tool needed).
+// GetBlockSizeBytes returns the size of the block device at path
 func (p *RealDiskHotPlugger) GetBlockSizeBytes(path string) (int64, error) {
 	f, err := os.Open(path)
 	if err != nil {

@@ -40,9 +40,6 @@ func (d *Driver) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRe
 		return nil, status.Errorf(codes.NotFound, "path to volume (/dev/disk/by-id/%s) not found", req.VolumeId)
 	}
 
-	// Raw block volumes are never formatted or mounted: NodePublishVolume
-	// bind-mounts the device itself into the pod. Staging only has to confirm
-	// the disk is attached.
 	if isBlock(req.VolumeCapability) {
 		log.Debug().Str("volume_id", req.VolumeId).Str("device", attachedDiskPath).Msg("Raw block volume: nothing to format or mount (staging)")
 		return &csi.NodeStageVolumeResponse{}, nil
@@ -170,16 +167,10 @@ func (d *Driver) NodePublishVolume(ctx context.Context, req *csi.NodePublishVolu
 	return &csi.NodePublishVolumeResponse{}, nil
 }
 
-// isBlock reports whether a volume is requested as a raw block device
-// (volumeMode: Block) rather than a mounted filesystem.
 func isBlock(c *csi.VolumeCapability) bool {
 	return c != nil && c.GetBlock() != nil
 }
 
-// publishBlockVolume bind-mounts the attached device onto the target path.
-// For raw block volumes kubelet passes a file path (not a directory); Mount
-// with an empty filesystem type creates that file and bind-mounts the device
-// onto it, so the pod sees the device itself.
 func (d *Driver) publishBlockVolume(req *csi.NodePublishVolumeRequest) (*csi.NodePublishVolumeResponse, error) {
 	device := d.DiskHotPlugger.PathForVolume(req.VolumeId)
 	if device == "" {
@@ -317,8 +308,6 @@ func (d *Driver) NodeGetVolumeStats(ctx context.Context, req *csi.NodeGetVolumeS
 		return nil, status.Errorf(codes.NotFound, "volume path %q is not mounted", volumePath)
 	}
 
-	// For a raw block volume the path is the device itself: statfs would
-	// describe the host's /dev, so report the device size instead.
 	block, err := d.DiskHotPlugger.IsBlockDevice(volumePath)
 	if err != nil {
 		log.Error().Str("volume_id", req.VolumeId).Str("path", volumePath).Err(err).Msg("Failed to check if volume path is a block device")
@@ -387,9 +376,6 @@ func (d *Driver) NodeExpandVolume(ctx context.Context, req *csi.NodeExpandVolume
 		return nil, status.Errorf(codes.NotFound, "path to volume (/dev/disk/by-id/%s) not found", req.VolumeId)
 	}
 
-	// A raw block volume has no filesystem of ours to grow: the device itself
-	// is already the new size once the controller has expanded it, and the
-	// application owns whatever is on it.
 	if isBlock(req.GetVolumeCapability()) {
 		log.Info().Str("volume_id", req.VolumeId).Msg("Raw block volume: no filesystem to expand")
 		return &csi.NodeExpandVolumeResponse{}, nil
