@@ -35,21 +35,22 @@ func TestCreateVolume(t *testing.T) {
 		assert.Equal(t, volumes[0].ID, resp.Volume.VolumeId)
 	})
 
-	t.Run("Disallow block volumes", func(t *testing.T) {
+	t.Run("Allow block volumes", func(t *testing.T) {
 		d, _ := driver.NewTestDriver(nil)
 
-		_, err := d.CreateVolume(context.Background(), &csi.CreateVolumeRequest{
+		resp, err := d.CreateVolume(context.Background(), &csi.CreateVolumeRequest{
 			Name: "foo",
 			VolumeCapabilities: []*csi.VolumeCapability{
 				{
-					AccessType: &csi.VolumeCapability_Block{},
+					AccessType: &csi.VolumeCapability_Block{Block: &csi.VolumeCapability_BlockVolume{}},
 					AccessMode: &csi.VolumeCapability_AccessMode{
 						Mode: csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER,
 					},
 				},
 			},
 		})
-		assert.NotNil(t, err)
+		assert.Nil(t, err)
+		assert.NotEmpty(t, resp.Volume.VolumeId)
 	})
 
 	t.Run("Create a specified size volume", func(t *testing.T) {

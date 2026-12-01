@@ -52,9 +52,9 @@ func (d *Driver) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequest)
 		if _, ok := supportedAccessModes[cap.GetAccessMode().GetMode()]; !ok {
 			return nil, status.Error(codes.InvalidArgument, "CreateVolume access mode isn't supported")
 		}
-		if _, ok := cap.GetAccessType().(*csi.VolumeCapability_Block); ok {
-			return nil, status.Error(codes.InvalidArgument, "CreateVolume block types aren't supported, only mount types")
-		}
+		// Both access types are supported: Mount (formatted ext4) and Block
+		// (the raw device is handed to the pod, e.g. for Ceph OSDs or databases
+		// that manage their own on-disk format).
 	}
 
 	// Determine required size.
