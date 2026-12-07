@@ -131,6 +131,16 @@ func TestDeleteVolume(t *testing.T) {
 		})
 		assert.Nil(t, err)
 	})
+
+	t.Run("Fails on any other API error", func(t *testing.T) {
+		d, _ := driver.NewTestDriver(nil)
+		d.CivoClient = apiClient(t, http.StatusInternalServerError, internalErrorBody)
+
+		_, err := d.DeleteVolume(context.Background(), &csi.DeleteVolumeRequest{
+			VolumeId: "vol-123",
+		})
+		assert.Error(t, err)
+	})
 }
 
 func TestControllerPublishVolume(t *testing.T) {
@@ -242,6 +252,17 @@ func TestControllerUnpublishVolume(t *testing.T) {
 		})
 		assert.Nil(t, err)
 		assert.NotNil(t, resp)
+	})
+
+	t.Run("Fails on any other API error", func(t *testing.T) {
+		d, _ := driver.NewTestDriver(nil)
+		d.CivoClient = apiClient(t, http.StatusInternalServerError, internalErrorBody)
+
+		_, err := d.ControllerUnpublishVolume(context.Background(), &csi.ControllerUnpublishVolumeRequest{
+			VolumeId: "vol-123",
+			NodeId:   "instance-1",
+		})
+		assert.Error(t, err)
 	})
 }
 
@@ -489,7 +510,10 @@ func apiClient(t *testing.T, code int, body string) *civogo.Client {
 	return c
 }
 
-const volumeNotFoundBody = `{"code":"database_volume_not_found","reason":"The requested volume could not be found"}`
+const (
+	volumeNotFoundBody = `{"code":"database_volume_not_found","reason":"The requested volume could not be found"}`
+	internalErrorBody  = `{"code":"internal_server_error","reason":"boom"}`
+)
 
 func TestControllerExpandVolumeGetVolumeFails(t *testing.T) {
 	tests := []struct {
@@ -499,7 +523,7 @@ func TestControllerExpandVolumeGetVolumeFails(t *testing.T) {
 		wantCode codes.Code
 	}{
 		{"volume not found", http.StatusNotFound, volumeNotFoundBody, codes.NotFound},
-		{"other API error", http.StatusInternalServerError, `{"code":"internal_server_error","reason":"boom"}`, codes.Internal},
+		{"other API error", http.StatusInternalServerError, internalErrorBody, codes.Internal},
 	}
 
 	for _, tt := range tests {
