@@ -2,6 +2,8 @@ package driver_test
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/civo/civo-csi/pkg/driver"
@@ -119,6 +121,26 @@ func TestDeleteVolume(t *testing.T) {
 		volumes, _ := d.CivoClient.ListVolumes()
 		assert.Equal(t, 0, len(volumes))
 	})
+
+	t.Run("Succeeds if the API says the volume is not found", func(t *testing.T) {
+		d, _ := driver.NewTestDriver(nil)
+		d.CivoClient = apiClient(t, http.StatusNotFound, volumeNotFoundBody)
+
+		_, err := d.DeleteVolume(context.Background(), &csi.DeleteVolumeRequest{
+			VolumeId: "vol-missing",
+		})
+		assert.Nil(t, err)
+	})
+
+	t.Run("Fails on any other API error", func(t *testing.T) {
+		d, _ := driver.NewTestDriver(nil)
+		d.CivoClient = apiClient(t, http.StatusInternalServerError, internalErrorBody)
+
+		_, err := d.DeleteVolume(context.Background(), &csi.DeleteVolumeRequest{
+			VolumeId: "vol-123",
+		})
+		assert.Error(t, err)
+	})
 }
 
 func TestControllerPublishVolume(t *testing.T) {
@@ -207,6 +229,40 @@ func TestControllerUnpublishVolume(t *testing.T) {
 
 		volumes, _ := d.CivoClient.ListVolumes()
 		assert.Equal(t, "other-instance", volumes[0].InstanceID)
+	})
+
+	t.Run("Succeeds if the volume is missing from the fake client", func(t *testing.T) {
+		d, _ := driver.NewTestDriver(nil)
+
+		resp, err := d.ControllerUnpublishVolume(context.Background(), &csi.ControllerUnpublishVolumeRequest{
+			VolumeId: "vol-missing",
+			NodeId:   "instance-1",
+		})
+		assert.Nil(t, err)
+		assert.NotNil(t, resp)
+	})
+
+	t.Run("Succeeds if the API says the volume is not found", func(t *testing.T) {
+		d, _ := driver.NewTestDriver(nil)
+		d.CivoClient = apiClient(t, http.StatusNotFound, volumeNotFoundBody)
+
+		resp, err := d.ControllerUnpublishVolume(context.Background(), &csi.ControllerUnpublishVolumeRequest{
+			VolumeId: "vol-missing",
+			NodeId:   "instance-1",
+		})
+		assert.Nil(t, err)
+		assert.NotNil(t, resp)
+	})
+
+	t.Run("Fails on any other API error", func(t *testing.T) {
+		d, _ := driver.NewTestDriver(nil)
+		d.CivoClient = apiClient(t, http.StatusInternalServerError, internalErrorBody)
+
+		_, err := d.ControllerUnpublishVolume(context.Background(), &csi.ControllerUnpublishVolumeRequest{
+			VolumeId: "vol-123",
+			NodeId:   "instance-1",
+		})
+		assert.Error(t, err)
 	})
 }
 
@@ -404,7 +460,7 @@ func TestControllerExpandVolume(t *testing.T) {
 				SizeGigabytes: 10,
 				Status:        "available",
 			},
-			expectedError:  status.Errorf(codes.Internal, "ControllerExpandVolume could not retrieve existing volume: ZeroMatchesError: unable to get volume vol-123"),
+			expectedError:  status.Error(codes.NotFound, `volume "vol-123" not found`),
 			expectedSizeGB: 0,
 		},
 	}
@@ -433,6 +489,54 @@ func TestControllerExpandVolume(t *testing.T) {
 				assert.Equal(t, tt.expectedSizeGB*driver.BytesInGigabyte, resp.CapacityBytes)
 				assert.True(t, resp.NodeExpansionRequired)
 			}
+		})
+	}
+}
+
+// apiClient returns a real civogo Client whose every request is answered
+// with code and body, so tests see the errors civogo decodes from the API.
+func apiClient(t *testing.T, code int, body string) *civogo.Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(code)
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+
+	c, err := civogo.NewClientForTestingWithServer(srv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+const (
+	volumeNotFoundBody = `{"code":"database_volume_not_found","reason":"The requested volume could not be found"}`
+	internalErrorBody  = `{"code":"internal_server_error","reason":"boom"}`
+)
+
+func TestControllerExpandVolumeGetVolumeFails(t *testing.T) {
+	tests := []struct {
+		name     string
+		code     int
+		body     string
+		wantCode codes.Code
+	}{
+		{"volume not found", http.StatusNotFound, volumeNotFoundBody, codes.NotFound},
+		{"other API error", http.StatusInternalServerError, internalErrorBody, codes.Internal},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d, _ := driver.NewTestDriver(nil)
+			d.CivoClient = apiClient(t, tt.code, tt.body)
+
+			_, err := d.ControllerExpandVolume(context.Background(), &csi.ControllerExpandVolumeRequest{
+				VolumeId:      "vol-123",
+				CapacityRange: &csi.CapacityRange{RequiredBytes: 20 * driver.BytesInGigabyte},
+			})
+
+			assert.Equal(t, tt.wantCode, status.Code(err), err)
 		})
 	}
 }
