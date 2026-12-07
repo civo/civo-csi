@@ -409,7 +409,7 @@ func (d *Driver) ControllerUnpublishVolume(ctx context.Context, req *csi.Control
 	log.Debug().Msg("Finding volume in Civo API")
 	volume, err := d.CivoClient.GetVolume(req.VolumeId)
 	if err != nil {
-		if strings.Contains(err.Error(), "DatabaseVolumeNotFoundError") || strings.Contains(err.Error(), "ZeroMatchesError") {
+		if isVolumeNotFound(err) {
 			log.Info().Str("volume_id", req.VolumeId).Msg("Volume already deleted from Civo API, pretend it's unmounted")
 			return &csi.ControllerUnpublishVolumeResponse{}, nil
 		}
@@ -483,6 +483,9 @@ func (d *Driver) ControllerExpandVolume(ctx context.Context, req *csi.Controller
 	// Get the volume from the Civo API
 	volume, err := d.CivoClient.GetVolume(volID)
 	if err != nil {
+		if isVolumeNotFound(err) {
+			return nil, status.Errorf(codes.NotFound, "volume %q not found", volID)
+		}
 		return nil, status.Errorf(codes.Internal, "ControllerExpandVolume could not retrieve existing volume: %v", err)
 	}
 
@@ -944,3 +947,10 @@ func getVolSizeInBytes(capRange *csi.CapacityRange) (int64, error) {
 // 		},
 // 	}
 // }
+
+// isVolumeNotFound reports whether err from GetVolume means the volume doesn't
+// exist. The API returns DatabaseVolumeNotFoundError; older civogo FakeClients
+// return ZeroMatchesError.
+func isVolumeNotFound(err error) bool {
+	return errors.Is(err, civogo.DatabaseVolumeNotFoundError) || errors.Is(err, civogo.ZeroMatchesError)
+}

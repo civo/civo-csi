@@ -2,6 +2,7 @@ package driver_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/civo/civo-csi/pkg/driver"
@@ -404,7 +405,7 @@ func TestControllerExpandVolume(t *testing.T) {
 				SizeGigabytes: 10,
 				Status:        "available",
 			},
-			expectedError:  status.Errorf(codes.Internal, "ControllerExpandVolume could not retrieve existing volume: ZeroMatchesError: unable to get volume vol-123"),
+			expectedError:  status.Error(codes.NotFound, `volume "vol-123" not found`),
 			expectedSizeGB: 0,
 		},
 	}
@@ -435,4 +436,27 @@ func TestControllerExpandVolume(t *testing.T) {
 			}
 		})
 	}
+}
+
+// failingGetVolumeClient is a FakeClient whose GetVolume always fails with err.
+type failingGetVolumeClient struct {
+	*civogo.FakeClient
+	err error
+}
+
+func (c failingGetVolumeClient) GetVolume(string) (*civogo.Volume, error) {
+	return nil, c.err
+}
+
+func TestControllerExpandVolumeGetVolumeFails(t *testing.T) {
+	fc, _ := civogo.NewFakeClient()
+	d, _ := driver.NewTestDriver(fc)
+	d.CivoClient = failingGetVolumeClient{FakeClient: fc, err: errors.New("api unavailable")}
+
+	_, err := d.ControllerExpandVolume(context.Background(), &csi.ControllerExpandVolumeRequest{
+		VolumeId:      "vol-123",
+		CapacityRange: &csi.CapacityRange{RequiredBytes: 20 * driver.BytesInGigabyte},
+	})
+
+	assert.Equal(t, status.Error(codes.Internal, "ControllerExpandVolume could not retrieve existing volume: api unavailable"), err)
 }
