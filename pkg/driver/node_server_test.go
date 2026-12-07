@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path"
+	"path/filepath"
 	"testing"
 
 	"github.com/civo/civo-csi/pkg/driver"
@@ -168,14 +169,46 @@ func TestNodeGetInfo(t *testing.T) {
 		fc, _ := civogo.NewFakeClient()
 		d, _ := driver.NewTestDriver(fc)
 
-		os.Setenv("NODE_ID", "instance-1")
-		os.Setenv("REGION", "TESTING")
+		t.Setenv("NODE_ID", "instance-1")
+		t.Setenv("REGION", "TESTING")
 
 		resp, err := d.NodeGetInfo(context.Background(), &csi.NodeGetInfoRequest{})
 		assert.Nil(t, err)
 
 		assert.Equal(t, "instance-1", resp.NodeId)
 		assert.Equal(t, driver.MaxVolumesPerNode, resp.MaxVolumesPerNode)
+		assert.Equal(t, "TESTING", resp.AccessibleTopology.Segments["region"])
+	})
+
+	t.Run("Read the instance ID from the node details file", func(t *testing.T) {
+		fc, _ := civogo.NewFakeClient()
+		d, _ := driver.NewTestDriver(fc)
+
+		d.NodeDetailsFile = filepath.Join(t.TempDir(), "civostatsd")
+		err := os.WriteFile(d.NodeDetailsFile, []byte("instance_id = \"instance-2\"\nregion = \"FILE1\"\n"), 0o600)
+		assert.Nil(t, err)
+		t.Setenv("NODE_ID", "instance-1")
+		t.Setenv("REGION", "TESTING")
+
+		resp, err := d.NodeGetInfo(context.Background(), &csi.NodeGetInfoRequest{})
+		assert.Nil(t, err)
+
+		assert.Equal(t, "instance-2", resp.NodeId)
+		assert.Equal(t, "FILE1", resp.AccessibleTopology.Segments["region"])
+	})
+
+	t.Run("Fall back to the environment when the node details file is missing", func(t *testing.T) {
+		fc, _ := civogo.NewFakeClient()
+		d, _ := driver.NewTestDriver(fc)
+
+		d.NodeDetailsFile = filepath.Join(t.TempDir(), "missing")
+		t.Setenv("NODE_ID", "instance-1")
+		t.Setenv("REGION", "TESTING")
+
+		resp, err := d.NodeGetInfo(context.Background(), &csi.NodeGetInfoRequest{})
+		assert.Nil(t, err)
+
+		assert.Equal(t, "instance-1", resp.NodeId)
 		assert.Equal(t, "TESTING", resp.AccessibleTopology.Segments["region"])
 	})
 }

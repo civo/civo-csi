@@ -27,6 +27,9 @@ var Version string = "0.0.1"
 // DefaultVolumeSizeGB is the default size in Gigabytes of an unspecified volume
 const DefaultVolumeSizeGB int = 10
 
+// DefaultNodeDetailsFile is the civostatsd config that holds the node's instance ID and region
+const DefaultNodeDetailsFile string = "/etc/civostatsd"
+
 // DefaultSocketFilename is the location of the Unix domain socket for this driver
 const DefaultSocketFilename string = "unix:///var/lib/kubelet/plugins/civo-csi/csi.sock"
 
@@ -37,10 +40,13 @@ type Driver struct {
 	controller     bool
 	SocketFilename string
 	// NodeInstanceID string
-	Region            string
-	Namespace         string
-	ClusterID         string
-	TestMode          bool
+	Region    string
+	Namespace string
+	ClusterID string
+	TestMode  bool
+	// NodeDetailsFile is read for the node's instance ID and region. When it's
+	// empty or missing, they come from the environment instead.
+	NodeDetailsFile   string
 	grpcServer        *grpc.Server
 	ClusterVolumeType string
 
@@ -82,14 +88,15 @@ func NewDriver(apiURL, apiKey, region, namespace, clusterID string) (*Driver, er
 	log.Info().Str("api_url", apiURL).Str("region", region).Str("namespace", namespace).Str("cluster_id", clusterID).Str("socketFilename", socketFilename).Str("user_agent", userAgent.Name).Msg("Created a new driver")
 
 	return &Driver{
-		CivoClient:     client,
-		Region:         region,
-		Namespace:      namespace,
-		ClusterID:      clusterID,
-		DiskHotPlugger: &RealDiskHotPlugger{},
-		controller:     (apiKey != ""),
-		SocketFilename: socketFilename,
-		grpcServer:     &grpc.Server{},
+		CivoClient:      client,
+		Region:          region,
+		Namespace:       namespace,
+		ClusterID:       clusterID,
+		DiskHotPlugger:  &RealDiskHotPlugger{},
+		controller:      (apiKey != ""),
+		SocketFilename:  socketFilename,
+		NodeDetailsFile: DefaultNodeDetailsFile,
+		grpcServer:      &grpc.Server{},
 	}, nil
 }
 
@@ -105,6 +112,7 @@ func NewTestDriver(fc *civogo.FakeClient) (*Driver, error) {
 
 	d.DiskHotPlugger = &FakeDiskHotPlugger{}
 	d.TestMode = true // Just stops so much logging out of failures, as they are often expected during the tests
+	d.NodeDetailsFile = ""
 	d.ClusterVolumeType = "standard"
 	zerolog.SetGlobalLevel(zerolog.PanicLevel)
 
