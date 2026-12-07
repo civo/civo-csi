@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/civo/civogo"
@@ -280,7 +279,7 @@ func (d *Driver) DeleteVolume(ctx context.Context, req *csi.DeleteVolumeRequest)
 	log.Debug().Msg("Deleting volume in Civo API")
 	_, err := d.CivoClient.DeleteVolume(req.VolumeId)
 	if err != nil {
-		if strings.Contains(err.Error(), "DatabaseVolumeNotFoundError") {
+		if isVolumeNotFound(err) {
 			log.Info().Str("volume_id", req.VolumeId).Msg("Volume already deleted from Civo API")
 			return &csi.DeleteVolumeResponse{}, nil
 		}
@@ -948,9 +947,9 @@ func getVolSizeInBytes(capRange *csi.CapacityRange) (int64, error) {
 // 	}
 // }
 
-// isVolumeNotFound reports whether err from GetVolume means the volume doesn't
-// exist. The API returns DatabaseVolumeNotFoundError; older civogo FakeClients
-// return ZeroMatchesError.
+// isVolumeNotFound reports whether err from a civogo volume call means the
+// volume doesn't exist. The API returns DatabaseVolumeNotFoundError; civogo's
+// FakeClient up to v0.7.6 returns ZeroMatchesError from GetVolume.
 func isVolumeNotFound(err error) bool {
 	return errors.Is(err, civogo.DatabaseVolumeNotFoundError) || errors.Is(err, civogo.ZeroMatchesError)
 }
