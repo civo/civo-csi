@@ -367,17 +367,18 @@ type civostatsdConfig struct {
 }
 
 func (d *Driver) currentNodeDetails() (string, string, error) {
-	configFile := "/etc/civostatsd"
+	if d.NodeDetailsFile == "" {
+		return d.currentNodeDetailsFromEnv()
+	}
 
-	_, err := os.Stat(configFile)
-	if err != nil {
-		log.Debug().Msg("Node details file /etc/civostatsd doesn't existing, using ENVironment variables")
+	if _, err := os.Stat(d.NodeDetailsFile); err != nil {
+		log.Debug().Str("file", d.NodeDetailsFile).Msg("Node details file doesn't exist, using environment variables")
 		return d.currentNodeDetailsFromEnv()
 	}
 
 	var config civostatsdConfig
-	if _, err := toml.DecodeFile(configFile, &config); err != nil {
-		log.Debug().Msg("Node details file /etc/civostatsd isn't valid TOML, using ENVironment variables")
+	if _, err := toml.DecodeFile(d.NodeDetailsFile, &config); err != nil {
+		log.Debug().Str("file", d.NodeDetailsFile).Msg("Node details file isn't valid TOML, using environment variables")
 		return d.currentNodeDetailsFromEnv()
 	}
 
