@@ -3,6 +3,7 @@ package driver
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -46,6 +47,12 @@ type DiskHotPlugger interface {
 
 	// GetStatistics returns capacity-related volume statistics for the given volume path.
 	GetStatistics(volumePath string) (VolumeStatistics, error)
+
+	// IsBlockDevice returns true if the path is a block device node
+	IsBlockDevice(path string) (bool, error)
+
+	// GetBlockSizeBytes returns the size of the block device at path.
+	GetBlockSizeBytes(path string) (int64, error)
 }
 
 type RealDiskHotPlugger struct{}
@@ -268,6 +275,26 @@ func (p *RealDiskHotPlugger) GetStatistics(volumePath string) (VolumeStatistics,
 	return volStats, nil
 }
 
+// IsBlockDevice returns true if the path is a block device node
+func (p *RealDiskHotPlugger) IsBlockDevice(path string) (bool, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return false, err
+	}
+	m := fi.Mode()
+	return m&os.ModeDevice != 0 && m&os.ModeCharDevice == 0, nil
+}
+
+// GetBlockSizeBytes returns the size of the block device at path
+func (p *RealDiskHotPlugger) GetBlockSizeBytes(path string) (int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	return f.Seek(0, io.SeekEnd)
+}
+
 // FakeDiskHotPlugger is a fake implementation of RealDiskHotPlugger
 type FakeDiskHotPlugger struct {
 	DiskAttachmentMissing bool
@@ -279,6 +306,10 @@ type FakeDiskHotPlugger struct {
 	Mountpoint            string
 	Mounted               bool
 	MountCalled           bool
+	MountFilesystem       string
+	MountFlags            []string
+	BlockDevice           bool
+	BlockSize             int64
 }
 
 // PathForVolume returns the path of the hotplugged disk
@@ -315,6 +346,8 @@ func (p *FakeDiskHotPlugger) Mount(path, mountpoint, filesystem string, flags ..
 	p.Mountpoint = mountpoint
 	p.Mounted = true
 	p.MountCalled = true
+	p.MountFilesystem = filesystem
+	p.MountFlags = flags
 	return nil
 }
 
@@ -349,4 +382,14 @@ func (p *FakeDiskHotPlugger) GetStatistics(volumePath string) (VolumeStatistics,
 		TotalInodes:     10000,
 		UsedInodes:      7000,
 	}, nil
+}
+
+// IsBlockDevice returns the configured fake answer
+func (p *FakeDiskHotPlugger) IsBlockDevice(path string) (bool, error) {
+	return p.BlockDevice, nil
+}
+
+// GetBlockSizeBytes returns the configured fake size
+func (p *FakeDiskHotPlugger) GetBlockSizeBytes(path string) (int64, error) {
+	return p.BlockSize, nil
 }

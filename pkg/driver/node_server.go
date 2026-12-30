@@ -33,14 +33,19 @@ func (d *Driver) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRe
 		return nil, status.Error(codes.InvalidArgument, "must provide a VolumeCapability to NodeStageVolume")
 	}
 
-	log.Debug().Str("volume_id", req.VolumeId).Msg("Formatting and mounting volume (staging)")
-
 	// Find the disk attachment location
 	attachedDiskPath := d.DiskHotPlugger.PathForVolume(req.VolumeId)
 	if attachedDiskPath == "" {
 		log.Error().Str("volume_id", req.VolumeId).Msg("path to volume (/dev/disk/by-id/VOLUME_ID) not found")
 		return nil, status.Errorf(codes.NotFound, "path to volume (/dev/disk/by-id/%s) not found", req.VolumeId)
 	}
+
+	if isBlock(req.VolumeCapability) {
+		log.Debug().Str("volume_id", req.VolumeId).Str("device", attachedDiskPath).Msg("Raw block volume: nothing to format or mount (staging)")
+		return &csi.NodeStageVolumeResponse{}, nil
+	}
+
+	log.Debug().Str("volume_id", req.VolumeId).Msg("Formatting and mounting volume (staging)")
 
 	// Format the volume if not already formatted
 	formatted, err := d.DiskHotPlugger.IsFormatted(attachedDiskPath)
@@ -128,6 +133,10 @@ func (d *Driver) NodePublishVolume(ctx context.Context, req *csi.NodePublishVolu
 		return nil, status.Error(codes.InvalidArgument, "must provide a VolumeCapability to NodePublishVolume")
 	}
 
+	if isBlock(req.VolumeCapability) {
+		return d.publishBlockVolume(req)
+	}
+
 	log.Debug().Str("volume_id", req.VolumeId).Str("from_path", req.StagingTargetPath).Str("to_path", req.TargetPath).Msg("Bind-mounting volume (publishing)")
 
 	err := os.MkdirAll(req.TargetPath, 0o750)
@@ -153,6 +162,40 @@ func (d *Driver) NodePublishVolume(ctx context.Context, req *csi.NodePublishVolu
 			options = append(options, "ro")
 		}
 		d.DiskHotPlugger.Mount(req.StagingTargetPath, req.TargetPath, "ext4", options...)
+	}
+
+	return &csi.NodePublishVolumeResponse{}, nil
+}
+
+func isBlock(c *csi.VolumeCapability) bool {
+	return c != nil && c.GetBlock() != nil
+}
+
+func (d *Driver) publishBlockVolume(req *csi.NodePublishVolumeRequest) (*csi.NodePublishVolumeResponse, error) {
+	device := d.DiskHotPlugger.PathForVolume(req.VolumeId)
+	if device == "" {
+		log.Error().Str("volume_id", req.VolumeId).Msg("path to volume (/dev/disk/by-id/VOLUME_ID) not found")
+		return nil, status.Errorf(codes.NotFound, "path to volume (/dev/disk/by-id/%s) not found", req.VolumeId)
+	}
+
+	mounted, err := d.DiskHotPlugger.IsMounted(req.TargetPath)
+	if err != nil && !os.IsNotExist(err) {
+		log.Error().Str("path", req.TargetPath).Err(err).Msg("Mounted check errored")
+		return nil, err
+	}
+	if mounted {
+		log.Debug().Str("volume_id", req.VolumeId).Str("targetPath", req.TargetPath).Msg("Raw block volume already published")
+		return &csi.NodePublishVolumeResponse{}, nil
+	}
+
+	options := []string{"bind"}
+	if req.Readonly {
+		options = append(options, "ro")
+	}
+	log.Debug().Str("volume_id", req.VolumeId).Str("device", device).Str("targetPath", req.TargetPath).Msg("Bind-mounting raw block device (publishing)")
+	if err := d.DiskHotPlugger.Mount(device, req.TargetPath, "", options...); err != nil {
+		log.Error().Str("volume_id", req.VolumeId).Str("targetPath", req.TargetPath).Err(err).Msg("Failed to bind-mount raw block device")
+		return nil, status.Errorf(codes.Internal, "failed to publish raw block volume %q at %q: %s", req.VolumeId, req.TargetPath, err)
 	}
 
 	return &csi.NodePublishVolumeResponse{}, nil
@@ -265,6 +308,22 @@ func (d *Driver) NodeGetVolumeStats(ctx context.Context, req *csi.NodeGetVolumeS
 		return nil, status.Errorf(codes.NotFound, "volume path %q is not mounted", volumePath)
 	}
 
+	block, err := d.DiskHotPlugger.IsBlockDevice(volumePath)
+	if err != nil {
+		log.Error().Str("volume_id", req.VolumeId).Str("path", volumePath).Err(err).Msg("Failed to check if volume path is a block device")
+		return nil, status.Errorf(codes.Internal, "failed to check if volume path %q is a block device: %s", volumePath, err)
+	}
+	if block {
+		size, err := d.DiskHotPlugger.GetBlockSizeBytes(volumePath)
+		if err != nil {
+			log.Error().Str("volume_id", req.VolumeId).Str("path", volumePath).Err(err).Msg("Failed to read block device size")
+			return nil, status.Errorf(codes.Internal, "failed to read size of block device %q: %s", volumePath, err)
+		}
+		return &csi.NodeGetVolumeStatsResponse{
+			Usage: []*csi.VolumeUsage{{Total: size, Unit: csi.VolumeUsage_BYTES}},
+		}, nil
+	}
+
 	stats, err := d.DiskHotPlugger.GetStatistics(volumePath)
 	if err != nil {
 		log.Error().Str("volume_id", req.VolumeId).Str("path", volumePath).Err(err).Msg("Failed to retrieve capacity statistics")
@@ -315,6 +374,11 @@ func (d *Driver) NodeExpandVolume(ctx context.Context, req *csi.NodeExpandVolume
 	if attachedDiskPath == "" {
 		log.Error().Str("volume_id", req.VolumeId).Msg("path to volume (/dev/disk/by-id/VOLUME_ID) not found")
 		return nil, status.Errorf(codes.NotFound, "path to volume (/dev/disk/by-id/%s) not found", req.VolumeId)
+	}
+
+	if isBlock(req.GetVolumeCapability()) {
+		log.Info().Str("volume_id", req.VolumeId).Msg("Raw block volume: no filesystem to expand")
+		return &csi.NodeExpandVolumeResponse{}, nil
 	}
 
 	log.Info().Str("volume_id", req.VolumeId).Str("path", attachedDiskPath).Msg("Expanding Volume")

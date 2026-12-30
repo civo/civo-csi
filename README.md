@@ -40,6 +40,24 @@ The order for calls is usually:
 
 At this point the volume still exists and still contains data. If the operator wants to delete it, then the `kubectl pv delete ...` will actually call Controller's `DeleteVolume`. If a PV is requested, the Kubernetes control plane will ensure space is available with Controller's `GetCapacity`, and if the operator lists all volumes this is done with Controller's `ListVolumes`.
 
+### Raw block volumes
+
+A PVC with `volumeMode: Block` gets the attached disk itself instead of a filesystem: `NodeStageVolume` only checks the disk is attached (no format, no mount), and `NodePublishVolume` bind-mounts `/dev/disk/by-id/<volume-id>` onto the file kubelet asks for, so the pod sees a device (for example in `volumeDevices`). Expansion grows the disk but does not touch its contents, and volume stats report the device size. This is what software that manages its own on-disk format needs, such as Ceph OSDs created by Rook from PVCs (`storageClassDeviceSets`).
+
+```yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: raw-disk
+spec:
+  storageClassName: civo-volume
+  volumeMode: Block
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 20Gi
+```
+
 ## Requirements on K3s Clusters
 
 1. Must have a secret called `civo-api-access` within the `kube-system` namespace containing keys of `api-key`, `api-url`, `cluster-id`, `namespace` and `region`.
